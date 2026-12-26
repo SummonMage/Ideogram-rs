@@ -36,7 +36,13 @@ struct Pipeline {
 
 impl Default for Pipeline {
     fn default() -> Self {
-        Self { mu: 1.25, std: 2.25, alpha: 0.25, min_image_side: 256, max_sequence_length: 2048 }
+        Self {
+            mu: 1.25,
+            std: 2.25,
+            alpha: 0.25,
+            min_image_side: 256,
+            max_sequence_length: 2048,
+        }
     }
 }
 
@@ -56,7 +62,11 @@ fn quantile(p: f64) -> f64 {
 fn schedule(steps: usize, mu: f64, std: f64, shift: f32) -> Vec<f32> {
     let mut sigmas = Vec::with_capacity(steps + 1);
     for i in (1..=steps).rev() {
-        let logit = if i == steps { 9. } else { mu + std * quantile(i as f64 / steps as f64) };
+        let logit = if i == steps {
+            9.
+        } else {
+            mu + std * quantile(i as f64 / steps as f64)
+        };
         let s = (1. / (1. + (-logit.clamp(-7.5, 9.)).exp())) as f32;
         sigmas.push(shift * s / (1. + (shift - 1.) * s));
     }
@@ -66,7 +76,10 @@ fn schedule(steps: usize, mu: f64, std: f64, shift: f32) -> Vec<f32> {
 
 fn noise(seed: u64, shape: (usize, usize)) -> Result<Tensor> {
     let mut rng = ChaCha20Rng::seed_from_u64(seed);
-    let values: Vec<f32> = StandardNormal.sample_iter(&mut rng).take(shape.0 * shape.1).collect();
+    let values: Vec<f32> = StandardNormal
+        .sample_iter(&mut rng)
+        .take(shape.0 * shape.1)
+        .collect();
     Ok(Tensor::from_vec(values, shape, &Device::Cpu)?)
 }
 
@@ -78,28 +91,48 @@ pub fn generate(root: &Path, p: &Params<'_>) -> Result<RgbImage> {
     let vae_dir = root.join("vae");
     let vae: vae::Config = read_json(&vae_dir.join("config.json"))?;
     let stages = vae.block_out_channels.len();
-    ensure!((1..=8).contains(&stages) && (1..=256).contains(&vae.latent_channels), "invalid VAE dimensions");
+    ensure!(
+        (1..=8).contains(&stages) && (1..=256).contains(&vae.latent_channels),
+        "invalid VAE dimensions"
+    );
     let factor = 1 << stages;
     for dim in [p.height, p.width] {
-        ensure!((cfg.min_image_side.max(1)..=8192).contains(&dim) && dim.is_multiple_of(factor),
-            "dimensions must be multiples of {factor} between {} and 8192", cfg.min_image_side);
+        ensure!(
+            (cfg.min_image_side.max(1)..=8192).contains(&dim) && dim.is_multiple_of(factor),
+            "dimensions must be multiples of {factor} between {} and 8192",
+            cfg.min_image_side
+        );
     }
     let scheduler: serde_json::Value = read_json(&root.join("scheduler/scheduler_config.json"))?;
-    for key in ["use_dynamic_shifting", "invert_sigmas", "use_karras_sigmas", "use_beta_sigmas",
-        "use_exponential_sigmas", "stochastic_sampling"] {
+    for key in [
+        "use_dynamic_shifting",
+        "invert_sigmas",
+        "use_karras_sigmas",
+        "use_beta_sigmas",
+        "use_exponential_sigmas",
+        "stochastic_sampling",
+    ] {
         ensure!(scheduler[key] != true, "unsupported scheduler mode: {key}");
     }
     let shift = scheduler["shift"].as_f64().unwrap_or(1.) as f32;
     let train = scheduler["num_train_timesteps"].as_f64().unwrap_or(1000.) as f32;
-    ensure!(shift > 0. && train > 0. && cfg.std > 0., "invalid scheduler parameters");
+    ensure!(
+        shift > 0. && train > 0. && cfg.std > 0.,
+        "invalid scheduler parameters"
+    );
     let grid = (p.height / factor, p.width / factor);
     let channels = vae.latent_channels * 4;
     let load = |prompt| -> Result<dit::Transformer> {
-        let features = text::encode(root, prompt, cfg.max_sequence_length).context("encoding prompt")?;
+        let features =
+            text::encode(root, prompt, cfg.max_sequence_length).context("encoding prompt")?;
         dit::Transformer::load(&root.join("transformer"), features, grid, channels)
     };
     let model = load(p.prompt)?;
-    let negative = if p.guidance != 1. { Some(load(p.negative_prompt)?) } else { None };
+    let negative = if p.guidance != 1. {
+        Some(load(p.negative_prompt)?)
+    } else {
+        None
+    };
     let mut z = noise(p.seed, (grid.0 * grid.1, channels))?;
     let mu = cfg.mu + cfg.alpha * ((p.height * p.width) as f64 / (512. * 512.)).ln();
     let sigmas = schedule(p.steps, mu, cfg.std, shift);

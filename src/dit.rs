@@ -2,7 +2,10 @@
 use crate::layers::{Rope, attention, linear, read_json, rms, weights};
 use anyhow::{Result, ensure};
 use candle_core::{DType, Device, Tensor};
-use candle_nn::{VarBuilder, ops::{layer_norm, silu}};
+use candle_nn::{
+    VarBuilder,
+    ops::{layer_norm, silu},
+};
 use serde::Deserialize;
 use std::path::Path;
 
@@ -27,31 +30,67 @@ pub struct Transformer {
 }
 
 impl Transformer {
-    pub fn load(dir: &Path, features: Tensor, grid: (usize, usize), channels: usize) -> Result<Self> {
+    pub fn load(
+        dir: &Path,
+        features: Tensor,
+        grid: (usize, usize),
+        channels: usize,
+    ) -> Result<Self> {
         let cfg: Config = read_json(&dir.join("config.json"))?;
-        ensure!(cfg.in_channels == channels, "VAE and transformer channels do not match");
-        ensure!(cfg.num_layers > 0 && cfg.num_attention_heads > 0, "empty transformer");
-        ensure!(features.dim(1)? == cfg.llm_features_dim, "unexpected text feature width");
-        let rope = Rope::new(features.dim(0)?, grid, cfg.attention_head_dim, cfg.rope_theta, cfg.mrope_section)?;
+        ensure!(
+            cfg.in_channels == channels,
+            "VAE and transformer channels do not match"
+        );
+        ensure!(
+            cfg.num_layers > 0 && cfg.num_attention_heads > 0,
+            "empty transformer"
+        );
+        ensure!(
+            features.dim(1)? == cfg.llm_features_dim,
+            "unexpected text feature width"
+        );
+        let rope = Rope::new(
+            features.dim(0)?,
+            grid,
+            cfg.attention_head_dim,
+            cfg.rope_theta,
+            cfg.mrope_section,
+        )?;
         let vb = weights(dir)?;
         let features = rms(vb.pp("llm_cond_norm"), &features, 1e-6)?;
         let text = linear(vb.pp("llm_cond_proj"), &features, true)?;
         let h = cfg.num_attention_heads * cfg.attention_head_dim;
         ensure!(h > 2, "invalid hidden size");
         let image = vb.get((2, h), "embed_image_indicator.weight")?;
-        let reference = vb.get((2, h), "reference_latent_indicator.weight")?.get(0)?;
-        let text = text.broadcast_add(&image.get(0)?)?.broadcast_add(&reference)?;
+        let reference = vb
+            .get((2, h), "reference_latent_indicator.weight")?
+            .get(0)?;
+        let text = text
+            .broadcast_add(&image.get(0)?)?
+            .broadcast_add(&reference)?;
         let image_bias = (image.get(1)? + reference)?;
-        Ok(Self { vb, cfg, rope, text, image_bias })
+        Ok(Self {
+            vb,
+            cfg,
+            rope,
+            text,
+            image_bias,
+        })
     }
 
     fn time_embedding(&self, t: f32) -> Result<Tensor> {
         let dim = self.text.dim(1)?;
-        let args: Vec<_> = (0..dim / 2).map(|i| {
-            let freq = (-(10000_f32.ln() / (dim / 2 - 1) as f32) * i as f32).exp();
-            (t * 10000.) * freq
-        }).collect();
-        let emb: Vec<_> = args.iter().map(|v| v.sin()).chain(args.iter().map(|v| v.cos())).collect();
+        let args: Vec<_> = (0..dim / 2)
+            .map(|i| {
+                let freq = (-(10000_f32.ln() / (dim / 2 - 1) as f32) * i as f32).exp();
+                (t * 10000.) * freq
+            })
+            .collect();
+        let emb: Vec<_> = args
+            .iter()
+            .map(|v| v.sin())
+            .chain(args.iter().map(|v| v.cos()))
+            .collect();
         let emb = Tensor::from_vec(emb, (1, dim), &Device::Cpu)?;
         let emb = silu(&linear(self.vb.pp("t_embedding.mlp_in"), &emb, true)?)?;
         let emb = linear(self.vb.pp("t_embedding.mlp_out"), &emb, true)?;
@@ -59,7 +98,11 @@ impl Transformer {
     }
 
     fn joint_attention(&self, vb: VarBuilder, x: &Tensor) -> Result<Tensor> {
-        let shape = (x.dim(0)?, self.cfg.num_attention_heads, self.cfg.attention_head_dim);
+        let shape = (
+            x.dim(0)?,
+            self.cfg.num_attention_heads,
+            self.cfg.attention_head_dim,
+        );
         let q = linear(vb.pp("to_q"), x, false)?.reshape(shape)?;
         let k = linear(vb.pp("to_k"), x, false)?.reshape(shape)?;
         let v = linear(vb.pp("to_v"), x, false)?.reshape(shape)?;

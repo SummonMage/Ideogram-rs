@@ -23,17 +23,26 @@ struct Config {
 }
 
 pub fn encode(root: &Path, prompt: &str, limit: usize) -> Result<Tensor> {
-    let mut tokenizer = Tokenizer::from_file(root.join("tokenizer/tokenizer.json"))
+    let mut tokenizer =
+        Tokenizer::from_file(root.join("tokenizer/tokenizer.json")).map_err(anyhow::Error::msg)?;
+    tokenizer
+        .with_padding(None)
+        .with_truncation(None)
         .map_err(anyhow::Error::msg)?;
-    tokenizer.with_padding(None).with_truncation(None).map_err(anyhow::Error::msg)?;
     let text = format!("<|im_start|>user\n{prompt}<|im_end|>\n<|im_start|>assistant\n");
     let tokens = tokenizer.encode(text, false).map_err(anyhow::Error::msg)?;
     let n = tokens.len();
-    ensure!(n > 0 && n <= limit, "prompt has {n} tokens; supported range is 1..={limit}");
+    ensure!(
+        n > 0 && n <= limit,
+        "prompt has {n} tokens; supported range is 1..={limit}"
+    );
     let dir = root.join("text_encoder");
     let cfg: serde_json::Value = read_json(&dir.join("config.json"))?;
     let c: Config = serde_json::from_value(cfg.get("text_config").unwrap_or(&cfg).clone())?;
-    ensure!(c.num_hidden_layers >= 36, "Ideogram 4.6 needs Qwen3-VL layers 0 through 35");
+    ensure!(
+        c.num_hidden_layers >= 36,
+        "Ideogram 4.6 needs Qwen3-VL layers 0 through 35"
+    );
     let vb = weights(&dir)?;
     let prefix = ["language_model", "model.language_model", "model", ""]
         .into_iter()
@@ -41,9 +50,16 @@ pub fn encode(root: &Path, prompt: &str, limit: usize) -> Result<Tensor> {
         .find(|v| v.contains_tensor("embed_tokens.weight"))
         .ok_or_else(|| anyhow::anyhow!("missing Qwen3-VL embed_tokens.weight"))?;
     let ids = Tensor::new(tokens.get_ids(), &Device::Cpu)?;
-    let mut x = prefix.get_unchecked("embed_tokens.weight")?.index_select(&ids, 0)?;
-    let theta = c.rope_parameters.as_ref().and_then(|r| r["rope_theta"].as_f64())
-        .map(|t| t as f32).or(c.rope_theta).unwrap_or(5_000_000.);
+    let mut x = prefix
+        .get_unchecked("embed_tokens.weight")?
+        .index_select(&ids, 0)?;
+    let theta = c
+        .rope_parameters
+        .as_ref()
+        .and_then(|r| r["rope_theta"].as_f64())
+        .map(|t| t as f32)
+        .or(c.rope_theta)
+        .unwrap_or(5_000_000.);
     let d = c.head_dim;
     let rope = Rope::new(n, (0, 0), d, theta, [0; 3])?;
     let eps = c.rms_norm_eps;
@@ -60,7 +76,11 @@ pub fn encode(root: &Path, prompt: &str, limit: usize) -> Result<Tensor> {
         let v = project("v_proj", c.num_key_value_heads)?;
         let q = rope.apply(&rms(attn.pp("q_norm"), &q, eps)?)?;
         let k = rope.apply(&rms(attn.pp("k_norm"), &k, eps)?)?;
-        x = (x + linear(attn.pp("o_proj"), &attention(q, k, v, true)?, c.attention_bias)?)?;
+        x = (x + linear(
+            attn.pp("o_proj"),
+            &attention(q, k, v, true)?,
+            c.attention_bias,
+        )?)?;
         let y = rms(layer.pp("post_attention_layernorm"), &x, eps)?;
         let mlp = layer.pp("mlp");
         let gate = silu(&linear(mlp.pp("gate_proj"), &y, false)?)?;

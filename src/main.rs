@@ -31,8 +31,10 @@ struct Args {
 
 fn main() -> Result<()> {
     let args = Args::parse();
-    ensure!(args.guidance != 1. || args.negative_prompt.is_empty(),
-        "--negative-prompt requires --guidance other than 1");
+    ensure!(
+        args.guidance != 1. || args.negative_prompt.is_empty(),
+        "--negative-prompt requires --guidance other than 1"
+    );
     let params = ideogram::Params {
         prompt: &args.prompt,
         negative_prompt: &args.negative_prompt,

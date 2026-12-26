@@ -20,7 +20,10 @@ pub struct Config {
 
 fn conv(vb: VarBuilder, x: &Tensor, k: usize) -> Result<Tensor> {
     let channels = vb.get_unchecked("bias")?.dim(0)?;
-    let cfg = Conv2dConfig { padding: k / 2, ..Default::default() };
+    let cfg = Conv2dConfig {
+        padding: k / 2,
+        ..Default::default()
+    };
     Ok(conv2d(x.dim(1)?, channels, k, cfg, vb)?.forward(x)?)
 }
 
@@ -42,12 +45,16 @@ impl Config {
 
     fn attention(&self, vb: VarBuilder, x: &Tensor) -> Result<Tensor> {
         let (_, channels, h, w) = x.dims4()?;
-        let y = self.norm(vb.pp("group_norm"), x)?.reshape((channels, h * w))?.t()?.contiguous()?;
-        let proj = |name| -> Result<Tensor> {
-            Ok(linear(vb.pp(name), &y, true)?.unsqueeze(1)?)
-        };
+        let y = self
+            .norm(vb.pp("group_norm"), x)?
+            .reshape((channels, h * w))?
+            .t()?
+            .contiguous()?;
+        let proj = |name| -> Result<Tensor> { Ok(linear(vb.pp(name), &y, true)?.unsqueeze(1)?) };
         let y = attention(proj("to_q")?, proj("to_k")?, proj("to_v")?, false)?;
-        let y = linear(vb.pp("to_out.0"), &y, true)?.t()?.reshape(x.shape())?;
+        let y = linear(vb.pp("to_out.0"), &y, true)?
+            .t()?
+            .reshape(x.shape())?;
         Ok((x + y)?)
     }
 
@@ -57,8 +64,11 @@ impl Config {
         let mean = vb.get(c * 4, "bn.running_mean")?;
         let std = (vb.get(c * 4, "bn.running_var")? + self.batch_norm_eps)?.sqrt()?;
         let z = z.broadcast_mul(&std)?.broadcast_add(&mean)?;
-        let mut x = z.reshape((h, w, 2, 2, c))?.permute((4, 0, 2, 1, 3))?
-            .contiguous()?.reshape((1, c, 2 * h, 2 * w))?;
+        let mut x = z
+            .reshape((h, w, 2, 2, c))?
+            .permute((4, 0, 2, 1, 3))?
+            .contiguous()?
+            .reshape((1, c, 2 * h, 2 * w))?;
         if self.use_post_quant_conv {
             x = conv(vb.pp("post_quant_conv"), &x, 1)?;
         }
@@ -85,8 +95,15 @@ impl Config {
         let (_, channels, h, w) = x.dims4()?;
         ensure!(channels == 3, "expected an RGB VAE");
         let values = x.permute((0, 2, 3, 1))?.flatten_all()?.to_vec1::<f32>()?;
-        ensure!(values.iter().all(|x| x.is_finite()), "non-finite VAE output");
-        let data = values.iter().map(|v| ((v * 0.5 + 0.5).clamp(0., 1.) * 255.).round_ties_even() as u8).collect();
-        RgbImage::from_raw(w.try_into()?, h.try_into()?, data).ok_or_else(|| anyhow::anyhow!("invalid RGB buffer"))
+        ensure!(
+            values.iter().all(|x| x.is_finite()),
+            "non-finite VAE output"
+        );
+        let data = values
+            .iter()
+            .map(|v| ((v * 0.5 + 0.5).clamp(0., 1.) * 255.).round_ties_even() as u8)
+            .collect();
+        RgbImage::from_raw(w.try_into()?, h.try_into()?, data)
+            .ok_or_else(|| anyhow::anyhow!("invalid RGB buffer"))
     }
 }

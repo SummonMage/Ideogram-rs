@@ -26,12 +26,20 @@ pub fn weights(dir: &Path) -> Result<VarBuilder<'static>> {
 
 pub fn linear(vb: VarBuilder, x: &Tensor, bias: bool) -> Result<Tensor> {
     let w = vb.get_unchecked("weight")?;
-    let b = if bias { Some(vb.get(w.dim(0)?, "bias")?) } else { None };
+    let b = if bias {
+        Some(vb.get(w.dim(0)?, "bias")?)
+    } else {
+        None
+    };
     Ok(Linear::new(w, b).forward(x)?)
 }
 
 pub fn rms(vb: VarBuilder, x: &Tensor, eps: f32) -> Result<Tensor> {
-    Ok(ops::rms_norm(&x.contiguous()?, &vb.get(x.dim(D::Minus1)?, "weight")?, eps)?)
+    Ok(ops::rms_norm(
+        &x.contiguous()?,
+        &vb.get(x.dim(D::Minus1)?, "weight")?,
+        eps,
+    )?)
 }
 
 pub struct Rope {
@@ -40,8 +48,17 @@ pub struct Rope {
 }
 
 impl Rope {
-    pub fn new(text: usize, grid: (usize, usize), dim: usize, theta: f32, sections: [usize; 3]) -> Result<Self> {
-        ensure!(dim > 0 && dim.is_multiple_of(2) && theta > 0., "invalid rotary dimensions");
+    pub fn new(
+        text: usize,
+        grid: (usize, usize),
+        dim: usize,
+        theta: f32,
+        sections: [usize; 3],
+    ) -> Result<Self> {
+        ensure!(
+            dim > 0 && dim.is_multiple_of(2) && theta > 0.,
+            "invalid rotary dimensions"
+        );
         let (h, w) = grid;
         let mut angles = Vec::with_capacity((text + h * w) * dim / 2);
         for pos in 0..text + h * w {
@@ -58,7 +75,10 @@ impl Rope {
             }
         }
         let angles = Tensor::from_vec(angles, (text + h * w, 1, dim / 2), &Device::Cpu)?;
-        Ok(Self { cos: angles.cos()?, sin: angles.sin()? })
+        Ok(Self {
+            cos: angles.cos()?,
+            sin: angles.sin()?,
+        })
     }
 
     pub fn apply(&self, x: &Tensor) -> Result<Tensor> {
@@ -74,13 +94,19 @@ impl Rope {
 pub fn attention(q: Tensor, k: Tensor, v: Tensor, causal: bool) -> Result<Tensor> {
     let (n, heads, d) = q.dims3()?;
     let kv = k.dim(1)?;
-    ensure!(kv > 0 && heads.is_multiple_of(kv), "invalid grouped-query dimensions");
+    ensure!(
+        kv > 0 && heads.is_multiple_of(kv),
+        "invalid grouped-query dimensions"
+    );
     let expand = |x: Tensor| -> Result<Tensor> {
         let x = x.transpose(0, 1)?;
         if kv == heads {
             Ok(x.contiguous()?)
         } else {
-            Ok(x.unsqueeze(1)?.expand((kv, heads / kv, n, d))?.contiguous()?.reshape((heads, n, d))?)
+            Ok(x.unsqueeze(1)?
+                .expand((kv, heads / kv, n, d))?
+                .contiguous()?
+                .reshape((heads, n, d))?)
         }
     };
     let k = expand(k)?.transpose(1, 2)?;
@@ -92,14 +118,22 @@ pub fn attention(q: Tensor, k: Tensor, v: Tensor, causal: bool) -> Result<Tensor
         let len = rows.min(n - start);
         let mut scores = (q.narrow(1, start, len)?.matmul(&k)? / (d as f64).sqrt())?;
         if causal {
-            let mask: Vec<_> = (0..len * n).map(|i| {
-                if i % n > start + i / n { f32::NEG_INFINITY } else { 0. }
-            }).collect();
+            let mask: Vec<_> = (0..len * n)
+                .map(|i| {
+                    if i % n > start + i / n {
+                        f32::NEG_INFINITY
+                    } else {
+                        0.
+                    }
+                })
+                .collect();
             scores = scores.broadcast_add(&Tensor::from_vec(mask, (len, n), q.device())?)?;
         }
         chunks.push(ops::softmax_last_dim(&scores)?.matmul(&v)?);
     }
-    Ok(Tensor::cat(&chunks, 1)?.transpose(0, 1)?.reshape((n, heads * d))?)
+    Ok(Tensor::cat(&chunks, 1)?
+        .transpose(0, 1)?
+        .reshape((n, heads * d))?)
 }
 
 #[cfg(test)]
@@ -143,7 +177,11 @@ mod tests {
     #[test]
     fn rotary_positions_use_text_then_image_row_and_column() -> Result<()> {
         let rope = Rope::new(2, (2, 2), 6, 1., [1, 1, 1])?;
-        let x = Tensor::from_vec([1_f32, 1., 1., 0., 0., 0.].repeat(6), (6, 1, 6), &Device::Cpu)?;
+        let x = Tensor::from_vec(
+            [1_f32, 1., 1., 0., 0., 0.].repeat(6),
+            (6, 1, 6),
+            &Device::Cpu,
+        )?;
         let rotated = rope.apply(&x)?.to_vec3::<f32>()?;
         for (i, angles) in [
             [0_f32; 3],
