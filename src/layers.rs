@@ -1,7 +1,8 @@
 //! Common single-sequence primitives. Attention is tiled on the query axis.
 use anyhow::{Context, Result, ensure};
 use candle_core::{D, DType, Device, Module, Tensor};
-use candle_nn::{Linear, VarBuilder, ops};
+use candle_nn::{VarBuilder, ops, rotary_emb};
+use mage_inference::candle::{Linear, gemm};
 use serde::de::DeserializeOwned;
 use std::{fs, path::Path};
 
@@ -25,13 +26,20 @@ pub fn weights(dir: &Path) -> Result<VarBuilder<'static>> {
 }
 
 pub fn linear(vb: VarBuilder, x: &Tensor, bias: bool) -> Result<Tensor> {
+    if let Some(y) = gemm::DenseCache::default().linear(&vb, x, bias)? {
+        return Ok(y);
+    }
+    Ok(projection(vb, bias)?.forward(x)?)
+}
+
+pub fn projection(vb: VarBuilder, bias: bool) -> Result<Linear> {
     let w = vb.get_unchecked("weight")?;
     let b = if bias {
         Some(vb.get(w.dim(0)?, "bias")?)
     } else {
         None
     };
-    Ok(Linear::new(w, b).forward(x)?)
+    Ok(Linear::new(&w, b)?)
 }
 
 pub fn rms(vb: VarBuilder, x: &Tensor, eps: f32) -> Result<Tensor> {
@@ -82,16 +90,18 @@ impl Rope {
     }
 
     pub fn apply(&self, x: &Tensor) -> Result<Tensor> {
-        let halves = x.chunk(2, 2)?;
-        let (a, b) = (&halves[0], &halves[1]);
-        let left = (a.broadcast_mul(&self.cos)? - b.broadcast_mul(&self.sin)?)?;
-        let right = (b.broadcast_mul(&self.cos)? + a.broadcast_mul(&self.sin)?)?;
-        Ok(Tensor::cat(&[left, right], 2)?)
+        // Treat tokens as batches of length one. Candle can then rotate contiguous
+        // heads in parallel without a transpose or broadcast temporaries.
+        let x = x.contiguous()?.unsqueeze(2)?;
+        Ok(rotary_emb::rope(&x, &self.cos, &self.sin)?.squeeze(2)?)
     }
 }
 
 /// Inputs have shape [tokens, heads, channels]; return [tokens, heads * channels].
 pub fn attention(q: Tensor, k: Tensor, v: Tensor, causal: bool) -> Result<Tensor> {
+    if let Some(y) = gemm::attention(&q, &k, &v, causal)? {
+        return Ok(y);
+    }
     let (n, heads, d) = q.dims3()?;
     let kv = k.dim(1)?;
     ensure!(
@@ -178,8 +188,8 @@ mod tests {
     fn rotary_positions_use_text_then_image_row_and_column() -> Result<()> {
         let rope = Rope::new(2, (2, 2), 6, 1., [1, 1, 1])?;
         let x = Tensor::from_vec(
-            [1_f32, 1., 1., 0., 0., 0.].repeat(6),
-            (6, 1, 6),
+            [1_f32, 1., 1., 0., 0., 0., 0., 0., 0., 1., 1., 1.].repeat(6),
+            (6, 2, 6),
             &Device::Cpu,
         )?;
         let rotated = rope.apply(&x)?.to_vec3::<f32>()?;
@@ -197,6 +207,8 @@ mod tests {
             for (j, angle) in angles.iter().enumerate() {
                 assert!((rotated[i][0][j] - angle.cos()).abs() < 1e-5);
                 assert!((rotated[i][0][j + 3] - angle.sin()).abs() < 1e-5);
+                assert!((rotated[i][1][j] + angle.sin()).abs() < 1e-5);
+                assert!((rotated[i][1][j + 3] - angle.cos()).abs() < 1e-5);
             }
         }
         Ok(())

@@ -5,7 +5,7 @@ use clap::Parser;
 use image::ImageFormat;
 
 #[derive(Parser)]
-#[command(about = "Run a local Diffusers Ideogram 4.6 text-to-image checkpoint on CPU")]
+#[command(about = "Run a local Diffusers Ideogram 4.6 text-to-image checkpoint")]
 struct Args {
     /// Local model root. No downloads or authentication.
     #[arg(long)]
@@ -30,6 +30,21 @@ struct Args {
 }
 
 fn main() -> Result<()> {
+    // Reuse large host tensors between denoising blocks rather than mapping
+    // and faulting fresh pages on every projection. This affects the CLI only.
+    #[cfg(all(target_os = "linux", target_env = "gnu", feature = "rocm"))]
+    if std::env::var_os("ARCANA_Q4_ROCM").as_deref() == Some("1".as_ref()) {
+        for (name, key, value) in [
+            ("MALLOC_MMAP_THRESHOLD_", libc::M_MMAP_THRESHOLD, 128 << 20),
+            ("MALLOC_TRIM_THRESHOLD_", libc::M_TRIM_THRESHOLD, 256 << 20),
+            ("MALLOC_ARENA_MAX", libc::M_ARENA_MAX, 4),
+        ] {
+            if std::env::var_os(name).is_none() {
+                // SAFETY: glibc integer tunables set before worker threads start.
+                unsafe { libc::mallopt(key, value) };
+            }
+        }
+    }
     let args = Args::parse();
     ensure!(
         args.guidance != 1. || args.negative_prompt.is_empty(),

@@ -733,7 +733,9 @@ dependencies = [
  "candle-nn",
  "clap",
  "image",
+ "libc",
  "libm",
+ "mage-inference",
  "rand",
  "rand_chacha",
  "rand_distr",
@@ -837,6 +839,16 @@ name = "macro_rules_attribute-proc_macro"
 version = "0.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fc04a4c58212d57930a24bf47d3fa87485264a3a054e9c10e042eb373573ad3c"
+
+[[package]]
+name = "mage-inference"
+version = "0.1.0"
+source = "git+https://github.com/SummonMage/MAGE-Inference-rs.git?rev=89d54db5d8788ab499c58204ba5eae83c11ad79e#89d54db5d8788ab499c58204ba5eae83c11ad79e"
+dependencies = [
+ "candle-core",
+ "candle-nn",
+ "half",
+]
 
 [[package]]
 name = "memchr"

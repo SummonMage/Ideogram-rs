@@ -1,7 +1,7 @@
 //! Text-only Qwen3-VL: all three rotary axes share the same positions.
 use crate::layers::{Rope, attention, linear, read_json, rms, weights};
 use anyhow::{Result, ensure};
-use candle_core::{Device, Tensor};
+use candle_core::{DType, Device, Tensor};
 use candle_nn::ops::silu;
 use serde::Deserialize;
 use std::path::Path;
@@ -50,9 +50,16 @@ pub fn encode(root: &Path, prompt: &str, limit: usize) -> Result<Tensor> {
         .find(|v| v.contains_tensor("embed_tokens.weight"))
         .ok_or_else(|| anyhow::anyhow!("missing Qwen3-VL embed_tokens.weight"))?;
     let ids = Tensor::new(tokens.get_ids(), &Device::Cpu)?;
+    // In Q4 mode, upcast only the selected rows of the large embedding table.
+    let dtype = if mage_inference::candle::enabled() {
+        DType::BF16
+    } else {
+        DType::F32
+    };
     let mut x = prefix
-        .get_unchecked("embed_tokens.weight")?
-        .index_select(&ids, 0)?;
+        .get_unchecked_dtype("embed_tokens.weight", dtype)?
+        .index_select(&ids, 0)?
+        .to_dtype(DType::F32)?;
     let theta = c
         .rope_parameters
         .as_ref()
@@ -64,6 +71,7 @@ pub fn encode(root: &Path, prompt: &str, limit: usize) -> Result<Tensor> {
     let rope = Rope::new(n, (0, 0), d, theta, [0; 3])?;
     let eps = c.rms_norm_eps;
     let mut features = Vec::new();
+    eprintln!("ARCANA_PROGRESS|Text encoder|0|36");
     for i in 0..36 {
         let layer = prefix.pp(format!("layers.{i}"));
         let y = rms(layer.pp("input_layernorm"), &x, eps)?;
@@ -89,6 +97,7 @@ pub fn encode(root: &Path, prompt: &str, limit: usize) -> Result<Tensor> {
         if TAPS.contains(&i) {
             features.push(x.clone());
         }
+        eprintln!("ARCANA_PROGRESS|Text encoder|{}|36", i + 1);
     }
     // Taps vary fastest; the final tap is taken *before* the decoder's final norm.
     Ok(Tensor::stack(&features, 2)?.flatten_from(1)?)

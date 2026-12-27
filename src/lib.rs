@@ -1,4 +1,4 @@
-//! Local, text-only Ideogram 4.6 inference on CPU.
+//! Local, text-only Ideogram 4.6 inference on CPU or ROCm.
 mod dit;
 mod layers;
 mod text;
@@ -136,17 +136,29 @@ pub fn generate(root: &Path, p: &Params<'_>) -> Result<RgbImage> {
     let mut z = noise(p.seed, (grid.0 * grid.1, channels))?;
     let mu = cfg.mu + cfg.alpha * ((p.height * p.width) as f64 / (512. * 512.)).ln();
     let sigmas = schedule(p.steps, mu, cfg.std, shift);
+    // Both prompts use the same checkpoint. Release the cache before VAE decode.
+    let mut packed = dit::Projections::default();
+    let total = model.blocks() * if negative.is_some() { 2 } else { 1 };
     for (step, pair) in sigmas.windows(2).enumerate() {
-        eprintln!("Denoising {}/{}", step + 1, p.steps);
+        let progress = |done| {
+            eprintln!(
+                "ARCANA_PROGRESS|Denoise {}/{}|{done}|{total}",
+                step + 1,
+                p.steps
+            );
+        };
+        progress(0);
         let t = 1. - pair[0] * train / train;
-        let mut v = model.velocity(&z, t).context("evaluating transformer")?;
+        let mut v = model
+            .velocity(&z, t, &mut packed, progress)
+            .context("evaluating transformer")?;
         if let Some(neg) = &negative {
-            let uncond = neg.velocity(&z, t)?;
+            let uncond = neg.velocity(&z, t, &mut packed, |i| progress(model.blocks() + i))?;
             v = (&uncond + ((v - &uncond)? * p.guidance)?)?;
         }
         z = (z + (v * (pair[0] - pair[1]) as f64)?)?;
     }
-    drop((model, negative));
+    drop((model, negative, packed));
     vae.decode(&vae_dir, z, grid).context("decoding latents")
 }
 

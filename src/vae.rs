@@ -19,6 +19,9 @@ pub struct Config {
 }
 
 fn conv(vb: VarBuilder, x: &Tensor, k: usize) -> Result<Tensor> {
+    if let Some(y) = mage_inference::candle::gemm::vae_conv(&vb, x, k)? {
+        return Ok(y);
+    }
     let channels = vb.get_unchecked("bias")?.dim(0)?;
     let cfg = Conv2dConfig {
         padding: k / 2,
@@ -59,6 +62,8 @@ impl Config {
     }
 
     pub fn decode(&self, dir: &Path, z: Tensor, (h, w): (usize, usize)) -> Result<RgbImage> {
+        let total = self.block_out_channels.len() + 2;
+        eprintln!("ARCANA_PROGRESS|VAE decode|0|{total}");
         let vb = weights(dir)?;
         let c = self.latent_channels;
         let mean = vb.get(c * 4, "bn.running_mean")?;
@@ -79,6 +84,7 @@ impl Config {
             x = self.attention(vb.pp("mid_block.attentions.0"), &x)?;
         }
         x = self.resnet(vb.pp("mid_block.resnets.1"), &x)?;
+        eprintln!("ARCANA_PROGRESS|VAE decode|1|{total}");
         for i in 0..self.block_out_channels.len() {
             let block = vb.pp(format!("up_blocks.{i}"));
             for j in 0..=self.layers_per_block {
@@ -89,9 +95,11 @@ impl Config {
                 x = x.upsample_nearest2d(h * 2, w * 2)?;
                 x = conv(block.pp("upsamplers.0.conv"), &x, 3)?;
             }
+            eprintln!("ARCANA_PROGRESS|VAE decode|{}|{total}", i + 2);
         }
         x = silu(&self.norm(vb.pp("conv_norm_out"), &x)?)?;
         x = conv(vb.pp("conv_out"), &x, 3)?;
+        eprintln!("ARCANA_PROGRESS|VAE decode|{total}|{total}");
         let (_, channels, h, w) = x.dims4()?;
         ensure!(channels == 3, "expected an RGB VAE");
         let values = x.permute((0, 2, 3, 1))?.flatten_all()?.to_vec1::<f32>()?;
