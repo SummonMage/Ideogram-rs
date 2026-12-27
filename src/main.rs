@@ -30,10 +30,14 @@ struct Args {
 }
 
 fn main() -> Result<()> {
+    let args = Args::parse();
+    let _session = mage_inference::runtime::Session::enter().map_err(anyhow::Error::msg)?;
     // Reuse large host tensors between denoising blocks rather than mapping
     // and faulting fresh pages on every projection. This affects the CLI only.
     #[cfg(all(target_os = "linux", target_env = "gnu", feature = "rocm"))]
-    if std::env::var_os("ARCANA_Q4_ROCM").as_deref() == Some("1".as_ref()) {
+    if matches!(_session.backend(), "auto" | "rocm")
+        && std::env::var_os("ARCANA_Q4_ROCM").as_deref() == Some("1".as_ref())
+    {
         for (name, key, value) in [
             ("MALLOC_MMAP_THRESHOLD_", libc::M_MMAP_THRESHOLD, 128 << 20),
             ("MALLOC_TRIM_THRESHOLD_", libc::M_TRIM_THRESHOLD, 256 << 20),
@@ -45,7 +49,6 @@ fn main() -> Result<()> {
             }
         }
     }
-    let args = Args::parse();
     ensure!(
         args.guidance != 1. || args.negative_prompt.is_empty(),
         "--negative-prompt requires --guidance other than 1"
