@@ -1,9 +1,10 @@
 //! AutoencoderKLFlux2 decoder and Ideogram's channel-last 2x2 latent packing.
-use crate::layers::{attention, linear, weights};
+use crate::layers::weights;
 use anyhow::{Result, ensure};
 use candle_core::{Module, Tensor};
-use candle_nn::{Conv2dConfig, VarBuilder, conv2d, group_norm, ops::silu};
+use candle_nn::{VarBuilder, group_norm, ops::silu};
 use image::RgbImage;
+use mage_inference::candle::{attention, linear, vae_conv as conv};
 use serde::Deserialize;
 use std::path::Path;
 
@@ -16,18 +17,6 @@ pub struct Config {
     batch_norm_eps: f64,
     use_post_quant_conv: bool,
     mid_block_add_attention: bool,
-}
-
-fn conv(vb: VarBuilder, x: &Tensor, k: usize) -> Result<Tensor> {
-    if let Some(y) = mage_inference::candle::gemm::vae_conv(&vb, x, k)? {
-        return Ok(y);
-    }
-    let channels = vb.get_unchecked("bias")?.dim(0)?;
-    let cfg = Conv2dConfig {
-        padding: k / 2,
-        ..Default::default()
-    };
-    Ok(conv2d(x.dim(1)?, channels, k, cfg, vb)?.forward(x)?)
 }
 
 impl Config {

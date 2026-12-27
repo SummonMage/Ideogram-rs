@@ -1,8 +1,8 @@
-//! Common single-sequence primitives. Attention is tiled on the query axis.
+//! Checkpoint loading, normalization and multimodal rotary positions.
 use anyhow::{Context, Result, ensure};
-use candle_core::{D, DType, Device, Module, Tensor};
+use candle_core::{D, DType, Tensor};
 use candle_nn::{VarBuilder, ops, rotary_emb};
-use mage_inference::candle::{Linear, gemm};
+use mage_inference::candle::device;
 use serde::de::DeserializeOwned;
 use std::{fs, path::Path};
 
@@ -22,24 +22,7 @@ pub fn weights(dir: &Path) -> Result<VarBuilder<'static>> {
     paths.sort();
     ensure!(!paths.is_empty(), "no safetensors in {}", dir.display());
     // SAFETY: the local checkpoint must remain unchanged for the duration of inference.
-    Ok(unsafe { VarBuilder::from_mmaped_safetensors(&paths, DType::F32, &Device::Cpu)? })
-}
-
-pub fn linear(vb: VarBuilder, x: &Tensor, bias: bool) -> Result<Tensor> {
-    if let Some(y) = gemm::DenseCache::default().linear(&vb, x, bias)? {
-        return Ok(y);
-    }
-    Ok(projection(vb, bias)?.forward(x)?)
-}
-
-pub fn projection(vb: VarBuilder, bias: bool) -> Result<Linear> {
-    let w = vb.get_unchecked("weight")?;
-    let b = if bias {
-        Some(vb.get(w.dim(0)?, "bias")?)
-    } else {
-        None
-    };
-    Ok(Linear::new(&w, b)?)
+    Ok(unsafe { VarBuilder::from_mmaped_safetensors(&paths, DType::F32, &device()?)? })
 }
 
 pub fn rms(vb: VarBuilder, x: &Tensor, eps: f32) -> Result<Tensor> {
@@ -82,7 +65,7 @@ impl Rope {
                 angles.push(coord[axis] as f32 * freq);
             }
         }
-        let angles = Tensor::from_vec(angles, (text + h * w, 1, dim / 2), &Device::Cpu)?;
+        let angles = Tensor::from_vec(angles, (text + h * w, 1, dim / 2), &device()?)?;
         Ok(Self {
             cos: angles.cos()?,
             sin: angles.sin()?,
@@ -97,58 +80,11 @@ impl Rope {
     }
 }
 
-/// Inputs have shape [tokens, heads, channels]; return [tokens, heads * channels].
-pub fn attention(q: Tensor, k: Tensor, v: Tensor, causal: bool) -> Result<Tensor> {
-    if let Some(y) = gemm::attention(&q, &k, &v, causal)? {
-        return Ok(y);
-    }
-    let (n, heads, d) = q.dims3()?;
-    let kv = k.dim(1)?;
-    ensure!(
-        kv > 0 && heads.is_multiple_of(kv),
-        "invalid grouped-query dimensions"
-    );
-    let expand = |x: Tensor| -> Result<Tensor> {
-        let x = x.transpose(0, 1)?;
-        if kv == heads {
-            Ok(x.contiguous()?)
-        } else {
-            Ok(x.unsqueeze(1)?
-                .expand((kv, heads / kv, n, d))?
-                .contiguous()?
-                .reshape((heads, n, d))?)
-        }
-    };
-    let k = expand(k)?.transpose(1, 2)?;
-    let v = expand(v)?;
-    let q = q.transpose(0, 1)?.contiguous()?;
-    let mut chunks = Vec::new();
-    let rows = (8_388_608 / (heads * n)).clamp(1, 256);
-    for start in (0..n).step_by(rows) {
-        let len = rows.min(n - start);
-        let mut scores = (q.narrow(1, start, len)?.matmul(&k)? / (d as f64).sqrt())?;
-        if causal {
-            let mask: Vec<_> = (0..len * n)
-                .map(|i| {
-                    if i % n > start + i / n {
-                        f32::NEG_INFINITY
-                    } else {
-                        0.
-                    }
-                })
-                .collect();
-            scores = scores.broadcast_add(&Tensor::from_vec(mask, (len, n), q.device())?)?;
-        }
-        chunks.push(ops::softmax_last_dim(&scores)?.matmul(&v)?);
-    }
-    Ok(Tensor::cat(&chunks, 1)?
-        .transpose(0, 1)?
-        .reshape((n, heads * d))?)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use candle_core::Device;
+    use mage_inference::candle::attention;
 
     #[test]
     fn causal_grouped_attention_uses_global_rows_across_tiles() -> Result<()> {

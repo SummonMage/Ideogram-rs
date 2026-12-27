@@ -5,9 +5,10 @@ mod text;
 mod vae;
 
 use anyhow::{Context, Result, ensure};
-use candle_core::{Device, Tensor};
+use candle_core::Tensor;
 use image::RgbImage;
 use layers::read_json;
+use mage_inference::candle::{Projections, device};
 use rand::SeedableRng;
 use rand_chacha::ChaCha20Rng;
 use rand_distr::{Distribution, StandardNormal};
@@ -80,7 +81,7 @@ fn noise(seed: u64, shape: (usize, usize)) -> Result<Tensor> {
         .sample_iter(&mut rng)
         .take(shape.0 * shape.1)
         .collect();
-    Ok(Tensor::from_vec(values, shape, &Device::Cpu)?)
+    Ok(Tensor::from_vec(values, shape, &device()?)?)
 }
 
 pub fn generate(root: &Path, p: &Params<'_>) -> Result<RgbImage> {
@@ -137,7 +138,7 @@ pub fn generate(root: &Path, p: &Params<'_>) -> Result<RgbImage> {
     let mu = cfg.mu + cfg.alpha * ((p.height * p.width) as f64 / (512. * 512.)).ln();
     let sigmas = schedule(p.steps, mu, cfg.std, shift);
     // Both prompts use the same checkpoint. Release the cache before VAE decode.
-    let mut packed = dit::Projections::default();
+    let mut packed = Projections::default();
     let total = model.blocks() * if negative.is_some() { 2 } else { 1 };
     for (step, pair) in sigmas.windows(2).enumerate() {
         let progress = |done| {

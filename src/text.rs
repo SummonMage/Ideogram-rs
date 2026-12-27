@@ -1,8 +1,9 @@
 //! Text-only Qwen3-VL: all three rotary axes share the same positions.
-use crate::layers::{Rope, attention, linear, read_json, rms, weights};
+use crate::layers::{Rope, read_json, rms, weights};
 use anyhow::{Result, ensure};
-use candle_core::{DType, Device, Tensor};
+use candle_core::Tensor;
 use candle_nn::ops::silu;
+use mage_inference::candle::{attention, embedding, linear};
 use serde::Deserialize;
 use std::path::Path;
 use tokenizers::Tokenizer;
@@ -49,17 +50,8 @@ pub fn encode(root: &Path, prompt: &str, limit: usize) -> Result<Tensor> {
         .map(|p| if p.is_empty() { vb.clone() } else { vb.pp(p) })
         .find(|v| v.contains_tensor("embed_tokens.weight"))
         .ok_or_else(|| anyhow::anyhow!("missing Qwen3-VL embed_tokens.weight"))?;
-    let ids = Tensor::new(tokens.get_ids(), &Device::Cpu)?;
-    // In Q4 mode, upcast only the selected rows of the large embedding table.
-    let dtype = if mage_inference::candle::enabled() {
-        DType::BF16
-    } else {
-        DType::F32
-    };
-    let mut x = prefix
-        .get_unchecked_dtype("embed_tokens.weight", dtype)?
-        .index_select(&ids, 0)?
-        .to_dtype(DType::F32)?;
+    let ids = Tensor::new(tokens.get_ids(), prefix.device())?;
+    let mut x = embedding(prefix.pp("embed_tokens"), &ids)?;
     let theta = c
         .rope_parameters
         .as_ref()
