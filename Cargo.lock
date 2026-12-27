@@ -843,7 +843,7 @@ checksum = "fc04a4c58212d57930a24bf47d3fa87485264a3a054e9c10e042eb373573ad3c"
 [[package]]
 name = "mage-inference"
 version = "0.1.0"
-source = "git+https://github.com/SummonMage/MAGE-Inference-rs.git?rev=89d54db5d8788ab499c58204ba5eae83c11ad79e#89d54db5d8788ab499c58204ba5eae83c11ad79e"
+source = "git+https://github.com/SummonMage/MAGE-Inference-rs.git?rev=7df90db7e7b869210d5a8d8950a2718053f3543f#7df90db7e7b869210d5a8d8950a2718053f3543f"
 dependencies = [
  "candle-core",
  "candle-nn",

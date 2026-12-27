@@ -9,7 +9,7 @@ description = "Native CPU and ROCm text-to-image inference for local Diffusers I
 rocm = ["mage-inference/rocm"]
 
 [dependencies]
-mage-inference = { git = "https://github.com/SummonMage/MAGE-Inference-rs.git", rev = "89d54db5d8788ab499c58204ba5eae83c11ad79e", features = ["candle"] }
+mage-inference = { git = "https://github.com/SummonMage/MAGE-Inference-rs.git", rev = "7df90db7e7b869210d5a8d8950a2718053f3543f", features = ["candle"] }
 anyhow = "1"
 candle-core = "0.10.2"
 candle-nn = "0.10.2"
