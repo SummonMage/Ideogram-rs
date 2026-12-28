@@ -9,11 +9,12 @@ CPU is the default:
 cargo run --release -- --weights /path/to/ideogram --prompt "A glass lighthouse" --output image.png
 ```
 
-For an AMD GPU with ROCm installed, build with `--features rocm` and enable Q4 and ROCm
-at runtime. Set `ARCANA_VRAM_GIB` to the GPU memory budget in GiB (12 in this example):
+For a Vulkan compute adapter, build with `--features vulkan` and set the GPU
+memory budget in GiB. MAGE stages projections, attention and VAE convolutions
+on the GPU while Candle tensors remain on the host.
 
 ```sh
-ARCANA_GENERATOR_Q4=1 ARCANA_Q4_ROCM=1 ARCANA_VRAM_GIB=12 \
-  cargo run --release --features rocm -- \
+MAGE_BACKEND=vulkan ARCANA_VRAM_GIB=12 \
+  cargo run --release --features vulkan -- \
   --weights /path/to/ideogram --prompt "A glass lighthouse" --output image.png
 ```

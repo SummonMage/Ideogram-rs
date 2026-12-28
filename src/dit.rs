@@ -22,18 +22,6 @@ struct Config {
     norm_eps: f32,
 }
 
-// Relative checkpoint paths for prefetching the next DiT block.
-const BLOCK_PROJECTIONS: &[&str] = &[
-    "adaln_modulation",
-    "attention.to_q",
-    "attention.to_k",
-    "attention.to_v",
-    "attention.to_out.0",
-    "feed_forward.w1",
-    "feed_forward.w3",
-    "feed_forward.w2",
-];
-
 pub struct Transformer {
     vb: VarBuilder<'static>,
     cfg: Config,
@@ -148,9 +136,6 @@ impl Transformer {
         let cond = self.time_embedding(t, packed)?;
         let eps = self.cfg.norm_eps;
         for i in 0..self.cfg.num_layers {
-            let next =
-                (i + 1 < self.cfg.num_layers).then(|| self.vb.pp(format!("layers.{}", i + 1)));
-            packed.next_block(next, BLOCK_PROJECTIONS);
             let block = self.vb.pp(format!("layers.{i}"));
             let m = packed
                 .linear(block.pp("adaln_modulation"), &cond, true)?

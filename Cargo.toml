@@ -3,10 +3,10 @@ name = "ideogram"
 version = "0.1.0"
 edition = "2024"
 license = "Apache-2.0"
-description = "Native CPU and ROCm text-to-image inference for local Diffusers Ideogram 4.6 checkpoints"
+description = "Native CPU and Vulkan text-to-image inference for local Diffusers Ideogram 4.6 checkpoints"
 
 [features]
-rocm = ["mage-inference/rocm"]
+vulkan = ["mage-inference/vulkan"]
 
 [dependencies]
 mage-inference = { path = "../MAGE-Inference-rs", features = ["candle"] }

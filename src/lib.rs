@@ -1,4 +1,4 @@
-//! Local, text-only Ideogram 4.6 inference on CPU or ROCm.
+//! Local, text-only Ideogram 4.6 inference on CPU or Vulkan.
 mod dit;
 mod layers;
 mod text;
